@@ -1,0 +1,98 @@
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: topworx_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: topworx_db
+      POSTGRES_USER: topworx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - topworx_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U topworx -d topworx_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: topworx_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    networks:
+      - topworx_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: topworx_backend
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL}
+      - SECRET_KEY=${SECRET_KEY}
+      - ALGORITHM=HS256
+      - ACCESS_TOKEN_EXPIRE_MINUTES=30
+      - CORS_ORIGINS=${CORS_ORIGINS}
+      - ENVIRONMENT=${ENVIRONMENT}
+      - MAX_UPLOAD_SIZE=${MAX_UPLOAD_SIZE}
+      - ALLOWED_EXTENSIONS=${ALLOWED_EXTENSIONS}
+    volumes:
+      - ./backend:/app
+      - backend_logs:/app/logs
+      - media_files:/app/media
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - topworx_network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: topworx_frontend
+    restart: unless-stopped
+    environment:
+      - REACT_APP_API_URL=${REACT_APP_API_URL}
+    ports:
+      - "3000:3000"
+    networks:
+      - topworx_network
+
+  nginx:
+    image: nginx:alpine
+    container_name: topworx_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - media_files:/var/www/media
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - topworx_network
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_logs:
+  media_files:
+
+networks:
+  topworx_network:
+    driver: bridge
